@@ -6,7 +6,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, previousInteractionId } = req.body || {};
+    const { message } = req.body || {};
 
     if (!message || typeof message !== "string") {
       return res.status(400).json({
@@ -18,105 +18,46 @@ export default async function handler(req, res) {
 
     if (!apiKey) {
       return res.status(500).json({
-        error: "GEMINI_API_KEY is missing in Vercel."
+        error: "GEMINI_API_KEY is missing."
       });
     }
-
-    const body = {
-      model: "gemini-3.8-flash",
-      input: message,
-      store: true
-    };
-
-    /*
-      Continue the same conversation when Nova
-      has a previous interaction ID.
-    */
-
-    if (
-      previousInteractionId &&
-      typeof previousInteractionId === "string"
-    ) {
-      body.previous_interaction_id =
-        previousInteractionId;
-    }
-
-    console.log(
-      "Nova request:",
-      previousInteractionId
-        ? "continuing conversation"
-        : "new conversation"
-    );
 
     const response = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/interactions",
       {
         method: "POST",
-
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
-
-        body: JSON.stringify(body)
+        body: JSON.stringify({
+          model: "gemini-3.8-flash",
+          input: message
+        })
       }
     );
 
-    let data;
-
-    try {
-      data = await response.json();
-    } catch (error) {
-      data = {};
-    }
-
-    /*
-      Do NOT hide the Gemini error.
-      Return the actual error message so we
-      can diagnose the problem.
-    */
+    const data = await response.json();
 
     if (!response.ok) {
-      console.error(
-        "Gemini API error:",
-        response.status,
-        data
-      );
+      console.error("Gemini API error:", data);
 
       return res.status(500).json({
         error: "Gemini API error.",
         details:
           data?.error?.message ||
-          data?.message ||
-          "Unknown Gemini API error.",
-        status: response.status
+          "Unknown Gemini API error."
       });
     }
 
-    /*
-      Get Nova's response.
-    */
-
     let reply = data.output_text || "";
-
-    /*
-      Fallback for structured responses.
-    */
 
     if (!reply && Array.isArray(data.steps)) {
       reply = data.steps
-        .filter(
-          step => step.type === "model_output"
-        )
-        .flatMap(
-          step => step.content || []
-        )
-        .filter(
-          content => content.type === "text"
-        )
-        .map(
-          content => content.text
-        )
+        .filter(step => step.type === "model_output")
+        .flatMap(step => step.content || [])
+        .filter(content => content.type === "text")
+        .map(content => content.text)
         .filter(Boolean)
         .join("\n");
     }
@@ -125,28 +66,16 @@ export default async function handler(req, res) {
       reply = "I couldn't generate a response.";
     }
 
-    /*
-      Return the new interaction ID.
-      The frontend will save this ID and use
-      it for the next message.
-    */
-
     return res.status(200).json({
-      reply: reply,
-      interactionId: data.id || null
+      reply
     });
 
   } catch (error) {
-    console.error(
-      "Nova server error:",
-      error
-    );
+    console.error("Nova server error:", error);
 
     return res.status(500).json({
       error: "Nova server error.",
-      details:
-        error?.message ||
-        "Unknown server error."
+      details: error?.message || "Unknown error."
     });
   }
-  }
+      }
