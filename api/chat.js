@@ -14,24 +14,24 @@ export default async function handler(req, res) {
       });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.OPENAI_API_KEY;
 
     if (!apiKey) {
       return res.status(500).json({
-        error: "GEMINI_API_KEY is missing."
+        error: "OPENAI_API_KEY is missing."
       });
     }
 
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      "https://api.openai.com/v1/responses",
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-goog-api-key": apiKey
+          "Authorization": `Bearer ${apiKey}`
         },
         body: JSON.stringify({
-          model: "gemini-3.8-flash",
+          model: "gpt-5.6-luna",
           input: message
         })
       }
@@ -40,31 +40,17 @@ export default async function handler(req, res) {
     const data = await response.json();
 
     if (!response.ok) {
-      console.error("Gemini API error:", data);
+      console.error("OpenAI API error:", data);
 
-      return res.status(500).json({
-        error: "Gemini API error.",
-        details:
-          data?.error?.message ||
-          "Unknown Gemini API error."
+      return res.status(response.status).json({
+        error: "OpenAI API error.",
+        details: data?.error?.message || "Unknown OpenAI API error."
       });
     }
 
-    let reply = data.output_text || "";
-
-    if (!reply && Array.isArray(data.steps)) {
-      reply = data.steps
-        .filter(step => step.type === "model_output")
-        .flatMap(step => step.content || [])
-        .filter(content => content.type === "text")
-        .map(content => content.text)
-        .filter(Boolean)
-        .join("\n");
-    }
-
-    if (!reply) {
-      reply = "I couldn't generate a response.";
-    }
+    const reply =
+      data.output_text ||
+      "I couldn't generate a response.";
 
     return res.status(200).json({
       reply
