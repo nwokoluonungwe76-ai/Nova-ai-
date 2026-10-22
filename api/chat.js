@@ -7,19 +7,18 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, history = [] } = req.body || {};
-
-    if (!message || typeof message !== "string") {
-      return res.status(400).json({
-        error: "Message is required."
-      });
-    }
-
+    const { message, history } = req.body || {};
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
       return res.status(500).json({
-        error: "GEMINI_API_KEY is missing."
+        error: "GEMINI_API_KEY is missing in Vercel."
+      });
+    }
+
+    if (!message || typeof message !== "string") {
+      return res.status(400).json({
+        error: "Message is required."
       });
     }
 
@@ -29,12 +28,12 @@ export default async function handler(req, res) {
       for (const item of history.slice(-12)) {
         if (
           item &&
-          typeof item.text === "string" &&
-          ["user", "model"].includes(item.role)
+          (item.role === "user" || item.role === "model") &&
+          typeof item.text === "string"
         ) {
           contents.push({
             role: item.role,
-            parts: [{ text: item.text.slice(0, 4000) }]
+            parts: [{ text: item.text }]
           });
         }
       }
@@ -42,11 +41,13 @@ export default async function handler(req, res) {
 
     contents.push({
       role: "user",
-      parts: [{ text: message.slice(0, 8000) }]
+      parts: [{
+        text: message
+      }]
     });
 
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
       {
         method: "POST",
         headers: {
@@ -54,16 +55,14 @@ export default async function handler(req, res) {
           "x-goog-api-key": apiKey
         },
         body: JSON.stringify({
-          systemInstruction: {
-            parts: [{
-              text: "You are Nova, a helpful personal AI assistant. Answer clearly, warmly, and honestly."
-            }]
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 1024
-          }
+          model: "gemini-3.8-flash",
+          input: contents.map(item => ({
+            role: item.role === "model" ? "assistant" : "user",
+            content: item.parts.map(part => ({
+              type: "text",
+              text: part.text
+            }))
+          }))
         })
       }
     );
@@ -71,27 +70,27 @@ export default async function handler(req, res) {
     const data = await response.json();
 
     if (!response.ok) {
-      console.error(
-        "Gemini API error:",
-        response.status,
-        data?.error?.message || "Unknown error"
-      );
+      console.error("Gemini error:", data);
 
-      return res.status(502).json({
+      return res.status(response.status).json({
         error: "Gemini API request failed.",
         details: data?.error?.message || "Check the Gemini API settings."
       });
     }
 
     const reply =
-      data?.candidates?.[0]?.content?.parts
-        ?.map(part => part.text || "")
-        .join("")
-        .trim();
+      data.output_text ||
+      data.steps
+        ?.filter(step => step.type === "model_output")
+        .flatMap(step => step.content || [])
+        .filter(part => part.type === "text")
+        .map(part => part.text)
+        .join("\n") ||
+      "";
 
     if (!reply) {
       return res.status(502).json({
-        error: "Gemini returned no text."
+        error: "Gemini returned an empty reply."
       });
     }
 
@@ -102,8 +101,8 @@ export default async function handler(req, res) {
 
     return res.status(500).json({
       error: "Nova server error.",
-      details: error?.message || "Unknown error."
+      details: error.message || "Unknown error."
     });
   }
-          }
-          
+            }
+              
