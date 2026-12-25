@@ -7,44 +7,34 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, history } = req.body || {};
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
       return res.status(500).json({
-        error: "GEMINI_API_KEY is missing in Vercel."
+        error: "Gemini API key is missing in Vercel."
       });
     }
 
-    if (!message || typeof message !== "string") {
+    const { message, previousInteractionId } = req.body || {};
+
+    if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
-        error: "Message is required."
+        error: "A message is required."
       });
     }
 
-    const contents = [];
+    const requestBody = {
+      model: "gemini-3.8-flash",
+      input: message.trim()
+    };
 
-    if (Array.isArray(history)) {
-      for (const item of history.slice(-12)) {
-        if (
-          item &&
-          (item.role === "user" || item.role === "model") &&
-          typeof item.text === "string"
-        ) {
-          contents.push({
-            role: item.role,
-            parts: [{ text: item.text }]
-          });
-        }
-      }
+    if (
+      typeof previousInteractionId === "string" &&
+      previousInteractionId.trim()
+    ) {
+      requestBody.previous_interaction_id =
+        previousInteractionId;
     }
-
-    contents.push({
-      role: "user",
-      parts: [{
-        text: message
-      }]
-    });
 
     const response = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -54,27 +44,18 @@ export default async function handler(req, res) {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
-        body: JSON.stringify({
-          model: "gemini-3.8-flash",
-          input: contents.map(item => ({
-            role: item.role === "model" ? "assistant" : "user",
-            content: item.parts.map(part => ({
-              type: "text",
-              text: part.text
-            }))
-          }))
-        })
+        body: JSON.stringify(requestBody)
       }
     );
 
     const data = await response.json();
 
     if (!response.ok) {
-      console.error("Gemini error:", data);
+      console.error("Gemini API error:", data);
 
       return res.status(response.status).json({
         error: "Gemini API request failed.",
-        details: data?.error?.message || "Check the Gemini API settings."
+        details: data?.error?.message || "Unknown Gemini error."
       });
     }
 
@@ -88,21 +69,23 @@ export default async function handler(req, res) {
         .join("\n") ||
       "";
 
-    if (!reply) {
+    if (!reply.trim()) {
       return res.status(502).json({
-        error: "Gemini returned an empty reply."
+        error: "Gemini returned an empty response."
       });
     }
 
-    return res.status(200).json({ reply });
+    return res.status(200).json({
+      reply,
+      interactionId: data.id || null
+    });
 
   } catch (error) {
-    console.error("Nova server error:", error);
+    console.error("NOVA server error:", error);
 
     return res.status(500).json({
-      error: "Nova server error.",
+      error: "NOVA server error.",
       details: error.message || "Unknown error."
     });
   }
-            }
-              
+}
