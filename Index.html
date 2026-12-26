@@ -1,97 +1,183 @@
 
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Nova AI</title>
+
 <style>
-body{
-    font-family:Arial,sans-serif;
-    background:#111;
-    color:white;
-    text-align:center;
-    padding:30px;
+* {
+    box-sizing: border-box;
 }
-h1{
-    color:#00e5ff;
+
+body {
+    font-family: Arial, sans-serif;
+    background: #111;
+    color: white;
+    text-align: center;
+    padding: 25px;
 }
-button{
-    padding:15px 25px;
-    font-size:18px;
-    border:none;
-    border-radius:10px;
-    background:#00e5ff;
-    cursor:pointer;
+
+h1 {
+    color: #00e5ff;
 }
-#output{
-    margin-top:20px;
-    font-size:20px;
+
+#output {
+    margin: 25px auto;
+    max-width: 700px;
+    background: #202020;
+    padding: 20px;
+    border-radius: 12px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
+
+input {
+    width: 75%;
+    max-width: 500px;
+    padding: 14px;
+    border-radius: 8px;
+    border: none;
+    font-size: 16px;
+}
+
+button {
+    padding: 14px 20px;
+    margin: 8px;
+    font-size: 16px;
+    border: none;
+    border-radius: 9px;
+    background: #00e5ff;
+    cursor: pointer;
+}
+
+button:disabled {
+    opacity: 0.5;
+}
+
 </style>
 </head>
+
 <body>
 
 <h1>🤖 Nova AI</h1>
 
-<button onclick="startListening()">🎤 Talk to Nova</button>
+<div id="output">Hello! I am Nova. Ask me anything.</div>
 
-<p id="output">Press the microphone and speak.</p>
+<input id="message" type="text" placeholder="Talk to Nova...">
+
+<br>
+
+<button id="sendButton" onclick="sendMessage()">Send</button>
+<button onclick="startListening()">🎤 Talk to Nova</button>
 
 <script>
 const output = document.getElementById("output");
+const messageInput = document.getElementById("message");
+const sendButton = document.getElementById("sendButton");
 
-function speak(text){
-    output.innerText = text;
+let previousInteractionId =
+    localStorage.getItem("novaInteractionId");
+
+async function sendMessage() {
+    const message = messageInput.value.trim();
+
+    if (!message) return;
+
+    messageInput.value = "";
+    output.innerText = "Nova is thinking...";
+    sendButton.disabled = true;
+
+    try {
+        const response = await fetch("/api/chat", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                message,
+                previousInteractionId
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Request failed.");
+        }
+
+        if (!data.reply) {
+            throw new Error("Nova returned an empty response.");
+        }
+
+        output.innerText = data.reply;
+
+        if (data.interactionId) {
+            previousInteractionId = data.interactionId;
+            localStorage.setItem(
+                "novaInteractionId",
+                data.interactionId
+            );
+        }
+
+        speak(data.reply);
+
+    } catch (error) {
+        output.innerText = "Connection error: " + error.message;
+    } finally {
+        sendButton.disabled = false;
+    }
+}
+
+function speak(text) {
+    window.speechSynthesis.cancel();
+
     const speech = new SpeechSynthesisUtterance(text);
     speech.lang = "en-US";
     speech.rate = 1;
     speech.pitch = 1;
+
     window.speechSynthesis.speak(speech);
 }
 
-function startListening(){
+function startListening() {
+    const SpeechRecognition =
+        window.SpeechRecognition ||
+        window.webkitSpeechRecognition;
 
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    if(!SpeechRecognition){
-        alert("Speech Recognition is not supported on this browser.");
+    if (!SpeechRecognition) {
+        alert("Speech recognition is not supported on this browser.");
         return;
     }
 
     const recognition = new SpeechRecognition();
+
     recognition.lang = "en-US";
+    recognition.interimResults = false;
+
+    recognition.onresult = function(event) {
+        messageInput.value =
+            event.results[0][0].transcript;
+
+        sendMessage();
+    };
+
+    recognition.onerror = function() {
+        output.innerText =
+            "I could not hear you. Please try again.";
+    };
+
     recognition.start();
-
-    recognition.onresult = function(event){
-        const command = event.results[0][0].transcript.toLowerCase();
-
-        if(command.includes("hello")){
-            speak("Hello! I am Nova. Nice to meet you.");
-        }
-        else if(command.includes("how are you")){
-            speak("I am doing great. Thank you for asking.");
-        }
-        else if(command.includes("what is your name")){
-            speak("My name is Nova.");
-        }
-        else if(command.includes("time")){
-            const now = new Date();
-            speak("The time is " + now.toLocaleTimeString());
-        }
-        else if(command.includes("date")){
-            const now = new Date();
-            speak("Today is " + now.toDateString());
-        }
-        else{
-            speak("Sorry, I did not understand that.");
-        }
-    };
-
-    recognition.onerror = function(){
-        speak("I could not hear you. Please try again.");
-    };
 }
+
+messageInput.addEventListener("keydown", function(event) {
+    if (event.key === "Enter") {
+        sendMessage();
+    }
+});
 </script>
 
 </body>
-</html
+</html>
