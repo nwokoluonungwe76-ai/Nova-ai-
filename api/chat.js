@@ -11,7 +11,7 @@ export default async function handler(req, res) {
 
     if (!apiKey) {
       return res.status(500).json({
-        error: "Gemini API key is missing in Vercel."
+        error: "Gemini API key is missing."
       });
     }
 
@@ -25,7 +25,8 @@ export default async function handler(req, res) {
 
     const requestBody = {
       model: "gemini-3.8-flash",
-      input: message.trim()
+      input: message.trim(),
+      stream: true
     };
 
     if (
@@ -33,7 +34,7 @@ export default async function handler(req, res) {
       previousInteractionId.trim()
     ) {
       requestBody.previous_interaction_id =
-        previousInteractionId;
+        previousInteractionId.trim();
     }
 
     const response = await fetch(
@@ -48,44 +49,48 @@ export default async function handler(req, res) {
       }
     );
 
-    const data = await response.json();
-
     if (!response.ok) {
-      console.error("Gemini API error:", data);
+      const errorData = await response.json();
 
       return res.status(response.status).json({
         error: "Gemini API request failed.",
-        details: data?.error?.message || "Unknown Gemini error."
+        details: errorData?.error?.message || "Unknown error."
       });
     }
 
-    const reply =
-      data.output_text ||
-      data.steps
-        ?.filter(step => step.type === "model_output")
-        .flatMap(step => step.content || [])
-        .filter(part => part.type === "text")
-        .map(part => part.text)
-        .join("\n") ||
-      "";
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
 
-    if (!reply.trim()) {
-      return res.status(502).json({
-        error: "Gemini returned an empty response."
-      });
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      res.write(decoder.decode(value, { stream: true }));
     }
 
-    return res.status(200).json({
-      reply,
-      interactionId: data.id || null
-    });
+    const remaining = decoder.decode();
+
+    if (remaining) {
+      res.write(remaining);
+    }
+
+    res.end();
 
   } catch (error) {
     console.error("NOVA server error:", error);
 
-    return res.status(500).json({
-      error: "NOVA server error.",
-      details: error.message || "Unknown error."
-    });
+    if (!res.headersSent) {
+      return res.status(500).json({
+        error: "NOVA server error."
+      });
+    }
+
+    res.end();
   }
 }
